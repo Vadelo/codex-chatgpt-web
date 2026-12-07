@@ -21,7 +21,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const CASA = join(homedir(), ".codex-chatgpt-web-wizard");
+export const CASA = join(homedir(), ".codex-chatgpt-web-wizard");
 const ESTADO = join(CASA, "estado.json");
 const LOG = join(CASA, "porta.log");
 /** Onde o instalador oficial pôs o launcher (registro do Windows); senão, a pasta padrão. */
@@ -42,14 +42,14 @@ const APP = pastaDoLauncher();
 const EXE = join(APP, "Codex Web GPT.exe");
 const MOTOR = join(APP, "resources", "runtime");
 
-function log(t) {
+export function log(t) {
   mkdirSync(CASA, { recursive: true });
   const linha = `${new Date().toISOString()} ${t}`;
   console.log(linha);
   appendFileSync(LOG, linha + "\n");
 }
 
-const lerJson = (f, padrao) => {
+export const lerJson = (f, padrao) => {
   try {
     return JSON.parse(readFileSync(f, "utf8"));
   } catch {
@@ -167,7 +167,7 @@ export function prepararMotor(origem, destino) {
 }
 
 /** O bun do próprio motor abre o cli.js consertado (pega erro de sintaxe antes de instalar). */
-function conferirMotor(dir) {
+export function conferirMotor(dir) {
   const bun = join(dir, "runtime", process.platform === "win32" ? "bun.exe" : "bun");
   const saida = execFileSync(bun, [join(dir, "app", "cli.js"), "--version"], { encoding: "utf8", timeout: 60_000 }).trim();
   const man = lerJson(join(dir, "manifest.json"), {});
@@ -235,6 +235,10 @@ function situacao() {
 
 async function principal() {
   const arg = process.argv[2] ?? "";
+  if (process.platform === "linux") {
+    const { principalLinux } = await import("./porta-linux.mjs");
+    return principalLinux(arg);
+  }
   if (!existsSync(join(MOTOR, "manifest.json"))) {
     log(`launcher não encontrado em ${APP}`);
     return;

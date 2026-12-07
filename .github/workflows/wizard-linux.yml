@@ -1,0 +1,48 @@
+name: WizardStudio Linux
+on:
+  workflow_dispatch:
+  push:
+    branches: [wizard]
+    paths: ["wizard/**", ".github/workflows/wizard-linux.yml"]
+jobs:
+  instalar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependências do Electron e tela virtual
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libnss3 libgbm1 libasound2t64 libgtk-3-0 >/dev/null
+      - name: Instalar (launcher oficial + consertos)
+        env:
+          WIZARD_RAW: file://${{ github.workspace }}/wizard
+        run: sh wizard/instalar.sh
+      - name: Conferir a cópia consertada e o atalho
+        run: |
+          set -eu
+          W="$HOME/.local/bin/codex-web-gpt"
+          cat "$W"
+          grep -q wizardstudio-codex-web "$W"
+          D="$(sed -n "s/^export APPDIR='\(.*\)'$/\1/p" "$W")"
+          grep -c "function __wizTokenFix(" "$D/resources/runtime/app/cli.js"
+          tail -5 "$HOME/.codex-chatgpt-web-wizard/porta.log"
+      - name: Abrir o launcher pela cópia e ver o motor consertado subir
+        run: |
+          set -u
+          (xvfb-run -a "$HOME/.local/bin/codex-web-gpt" > launcher.out 2>&1 &)
+          for i in $(seq 1 60); do
+            f=$(ls -d "$HOME"/.codex-chatgpt-web/versions/*/app/cli.js 2>/dev/null | head -1)
+            [ -n "$f" ] && grep -q "function __wizTokenFix(" "$f" && break
+            sleep 2
+          done
+          ls "$HOME/.codex-chatgpt-web/versions/" || true
+          f=$(ls -d "$HOME"/.codex-chatgpt-web/versions/*/app/cli.js 2>/dev/null | head -1)
+          echo "motor: $f"
+          tail -20 launcher.out || true
+          ps -eo pid,args | grep -i -E "squashfs-root|bun" | grep -v grep | head
+          grep -q "function __wizTokenFix(" "$f"
+          echo "O launcher subiu com o motor consertado"
+      - name: Segunda rodada não refaz
+        run: |
+          "$HOME/.codex-chatgpt-web-wizard/bun" "$HOME/.codex-chatgpt-web-wizard/porta.mjs"
+          "$HOME/.codex-chatgpt-web-wizard/bun" "$HOME/.codex-chatgpt-web-wizard/porta.mjs" --status
+          tail -3 "$HOME/.codex-chatgpt-web-wizard/porta.log"
