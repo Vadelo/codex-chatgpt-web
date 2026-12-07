@@ -67,6 +67,7 @@ export function bundleIdFor(files) {
 export const AJUDANTE = String.raw`
 function __wizDist(a,b,cap){let p=Array.from({length:b.length+1},(_,j)=>j);for(let i=1;i<=a.length;i++){const r=[i];let m=i;for(let j=1;j<=b.length;j++){const v=Math.min(p[j]+1,r[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));r.push(v);if(v<m)m=v}if(m>cap)return m;p=r}return p[b.length]}
 function __wizTokenFix(t,channels){try{if(typeof t!=="string"||channels.has(t))return t;let n=t.replace(/\\/g,"").replace(/[\s\u200b-\u200d\u2060\ufeff\`"'*]/g,"");if(n&&!n.startsWith("turn_")&&/^[A-Za-z0-9_-]{20,40}$/.test(n))n="turn_"+n;if(channels.has(n)){console.error("[chatgpt-web] wizard: turn token cleaned (chars="+t.length+"->"+n.length+")");return n}let best,bestD=1e9,second=1e9;for(const[c,ch]of channels){if(ch&&ch.completionCommitted)continue;if(Math.abs(c.length-n.length)>3)continue;const d=__wizDist(n,c,12);if(d<bestD){second=Math.min(second,bestD);bestD=d;best=c}else second=Math.min(second,d)}if(best&&bestD>0&&bestD<=3&&second>=12){console.error("[chatgpt-web] wizard: turn token miscopied (distance="+bestD+"), using the active turn's token");return best}console.error("[chatgpt-web] wizard: turn token unmatched (chars="+t.length+", prefix="+t.startsWith("turn_")+", backslash="+t.includes("\\")+", nearest="+(best?bestD:"none")+", active="+channels.size+")")}catch{}return t}
+function __wizDeltaAmbiente(e,g){try{if(!g||!g.cwd)return;let b=e&&e._rawBody;if(typeof b==="string")b=JSON.parse(b);const inp=b&&Array.isArray(b.input)?b.input:[];const envs=[];for(const it of inp){if(!it||it.type!=="message"||it.role!=="user")continue;const cs=typeof it.content==="string"?[it.content]:Array.isArray(it.content)?it.content.map((c)=>c&&c.text):[];for(const t of cs)if(typeof t==="string"&&/^\s*<environment_context>[\s\S]*<\/environment_context>\s*$/.test(t))envs.push(t.trim())}const ult=envs.at(-1);if(!ult||/<\/?(?:cwd|environments)\b/i.test(ult)||!/<current_date>\d{4}-\d{2}-\d{2}<\/current_date>/.test(ult))return;const nz=(p)=>String(p).trim().replace(/\//g,"\\").replace(/\+$/,"").toLowerCase();const fs=(t)=>{const m=t.match(/<filesystem>[\s\S]*?<\/filesystem>/g);return m&&m.length===1?m[0].replace(/>\s+</g,"><"):void 0};const novo=fs(ult);const base=envs.slice(0,-1).reverse().find((t)=>{const c=[...t.matchAll(/<cwd>([^<]+)<\/cwd>/g)];return c.length===1&&nz(c[0][1])===nz(g.cwd)});if(!novo||!base||fs(base)!==novo)return;const rs=[...novo.matchAll(/<root>([^<]+)<\/root>/g)].map((m)=>nz(m[1]));const gs=new Set((g.roots||[]).map(nz));if(!rs.length||rs.some((r)=>!gs.has(r)))return;console.error("[chatgpt-web] wizard: environment delta without cwd (date change), reusing this thread's trusted environment");return{cwd:g.cwd,roots:g.roots,writableRoots:g.writableRoots,sandboxPolicy:g.sandboxPolicy,tools:e.context&&e.context.tools||[]}}catch{}}
 `;
 
 export const CONSERTOS = [
@@ -87,6 +88,23 @@ export const CONSERTOS = [
       const achados = [...s.matchAll(re)];
       if (achados.length !== 1) return null;
       return s.replace(re, (_m, antes, tok, depois) => `${antes}${tok}=__wizTokenFix(${tok},this.channels);${depois}`);
+    },
+  },
+  {
+    // teste p4 (2026-12-07, 00:00 em São Paulo): a data virou no meio do turno do animador; o Codex mandou um
+    // environment_context só com o que mudou (data, sem cwd) e a ponte recusou 6 vezes ("unrecognized_current_context"),
+    // derrubando o turno ("stream disconnected"). Agora, se o último bloco é só a data nova com as MESMAS pastas e
+    // permissões do bloco anterior com cwd, a ponte usa o ambiente que ela já confirmou para essa conversa.
+    nome: "meia-noite: bloco de ambiente só com a data nova não derruba o turno",
+    aplicar: (s) => {
+      const re = /(resolve\((\w+)\)\{let (\w+)=\w+\(\2\)[\s\S]{0,2500}?)if\(([^()]*)\)throw console\.warn\("\[chatgpt-web\] trusted_environment_recovery rejected=unrecognized_current_context"\),(\w+);/g;
+      const achados = [...s.matchAll(re)];
+      if (achados.length !== 1) return null;
+      return s.replace(
+        re,
+        (_m, antes, e, t, cond, r) =>
+          `${antes}if(${cond}){let __w;try{__w=__wizDeltaAmbiente(${e},this.get(${t}.threadId))}catch{}if(__w)return __w;throw console.warn("[chatgpt-web] trusted_environment_recovery rejected=unrecognized_current_context"),${r}}`,
+      );
     },
   },
   {

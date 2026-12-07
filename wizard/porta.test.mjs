@@ -31,7 +31,45 @@ test("os consertos encaixam no cli.js publicado (a cópia original guardada), um
     : join(process.env.LOCALAPPDATA, "Programs", "Codex Web GPT", "resources", "runtime", "app", "cli.js");
   const s = consertar(readFileSync(app, "utf8"));
   assert.equal(s.split("__wizTokenFix(").length - 1, 2);
+  assert.equal(s.split("__wizDeltaAmbiente(").length - 1, 2);
   assert.doesNotMatch(s, /turn_\[A-Za-z0-9_-\]\{32\}\$\/,"Copy turn_token exactly/);
   assert.match(s, /\.min\(1\)\.max\(300\)/);
   assert.throws(() => consertar(s), /não encaixou/);
+});
+
+const delta = new Function(`${AJUDANTE}; return __wizDeltaAmbiente;`)();
+const PASTA = String.raw`C:\Users\Administrador\wizardtube\testes-planos-e-passagens\testes\teste-113-vs-119\saida-ponte-nossa\cenas\p4-98f6bd2065bb`;
+const FS = `<filesystem><workspace_roots><root>${PASTA}</root></workspace_roots><permission_profile type="managed"><file_system type="restricted"><entry access="read"><special>:root</special></entry></file_system></permission_profile></filesystem>`;
+const CHEIO = `<environment_context>\n  <cwd>${PASTA}</cwd>\n  <shell>powershell</shell>\n  <current_date>2026-12-06</current_date>\n  <timezone>America/Sao_Paulo</timezone>\n  ${FS}\n</environment_context>`;
+const SO_DATA = (fs = FS) => `<environment_context>\n  <current_date>2026-12-07</current_date>\n  <timezone>America/Sao_Paulo</timezone>\n  ${fs}\n</environment_context>`;
+const msg = (text) => ({ type: "message", role: "user", id: "m", content: [{ type: "input_text", text }] });
+const pedido = (...ambientes) => ({
+  _rawBody: { input: [msg(ambientes[0]), msg("faça a cena"), { type: "function_call", name: "salvar_cena" }, { type: "function_call_output" }, ...ambientes.slice(1).map(msg)] },
+  context: { tools: ["t"] },
+});
+const GUARDADO = { cwd: PASTA, roots: [PASTA], writableRoots: [], sandboxPolicy: { type: "readOnly" } };
+
+test("meia-noite (p4, 2026-12-07): só a data nova reaproveita o ambiente já confirmado da conversa", () => {
+  const r = delta(pedido(CHEIO, SO_DATA()), GUARDADO);
+  assert.equal(r?.cwd, PASTA);
+  assert.deepEqual(r.sandboxPolicy, { type: "readOnly" });
+  assert.deepEqual(r.tools, ["t"]);
+  // corpo em texto também
+  assert.equal(delta({ ...pedido(CHEIO, SO_DATA()), _rawBody: JSON.stringify(pedido(CHEIO, SO_DATA())._rawBody) }, GUARDADO)?.cwd, PASTA);
+});
+
+test("meia-noite: qualquer outra mudança continua recusada", () => {
+  // sem conversa confirmada
+  assert.equal(delta(pedido(CHEIO, SO_DATA()), undefined), undefined);
+  // permissões mudaram
+  assert.equal(delta(pedido(CHEIO, SO_DATA(FS.replace('access="read"', 'access="write"'))), GUARDADO), undefined);
+  // pasta mudou
+  const outra = FS.replaceAll(PASTA, String.raw`C:\outra`);
+  assert.equal(delta(pedido(CHEIO, SO_DATA(outra)), GUARDADO), undefined);
+  // o último bloco tem cwd (não é só a data)
+  assert.equal(delta(pedido(CHEIO, CHEIO), GUARDADO), undefined);
+  // sem o bloco anterior com cwd no pedido
+  assert.equal(delta(pedido(SO_DATA(), SO_DATA()), GUARDADO), undefined);
+  // cwd guardado é de outra pasta
+  assert.equal(delta(pedido(CHEIO, SO_DATA()), { ...GUARDADO, cwd: String.raw`C:\outra` }), undefined);
 });
