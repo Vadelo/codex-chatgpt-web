@@ -219,6 +219,51 @@ export async function closeTurnBrokers(): Promise<void> {
   }
 }
 
+/**
+ * WizardStudio: the model sometimes copies the 32-character turn_token with one or two characters wrong (31 instead of
+ * 32, a swapped case). Every tool call of that turn was then refused while reads went through, and the model kept
+ * re-reading for up to 30 minutes. A miscopied token is accepted as the active turn's token when exactly one active
+ * turn is within MAX_TOKEN_TYPOS edits and every other active turn is far away; random tokens are ~40 edits apart.
+ */
+export const MAX_TOKEN_TYPOS = 3;
+const MIN_TOKEN_GAP = 12;
+
+export function editDistance(a: string, b: string, cap = Number.POSITIVE_INFINITY): number {
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    let best = i;
+    for (let j = 1; j <= b.length; j++) {
+      const v = Math.min(prev[j]! + 1, row[j - 1]! + 1, prev[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+      row.push(v);
+      if (v < best) best = v;
+    }
+    if (best > cap) return best;
+    prev = row;
+  }
+  return prev[b.length]!;
+}
+
+export function closestActiveToken(
+  token: string,
+  channels: ReadonlyMap<string, { completionCommitted?: boolean }>,
+): { token: string; distance: number } | undefined {
+  let best: { token: string; distance: number } | undefined;
+  let second = Number.POSITIVE_INFINITY;
+  for (const [candidate, channel] of channels) {
+    if (channel.completionCommitted || Math.abs(candidate.length - token.length) > MAX_TOKEN_TYPOS) continue;
+    const distance = editDistance(token, candidate, MIN_TOKEN_GAP);
+    if (!best || distance < best.distance) {
+      if (best) second = Math.min(second, best.distance);
+      best = { token: candidate, distance };
+    } else {
+      second = Math.min(second, distance);
+    }
+  }
+  if (!best || best.distance === 0 || best.distance > MAX_TOKEN_TYPOS || second < MIN_TOKEN_GAP) return undefined;
+  return best;
+}
+
 function opaqueId(prefix: string): string {
   return `${prefix}_${randomBytes(24).toString("base64url")}`;
 }
@@ -1103,9 +1148,16 @@ export class TurnBroker implements TurnBrokerOwner {
     }
     if (request.method === "claim") {
       const contract = request.contract ?? "native";
-      const token = request.token;
+      let token = request.token;
       if (typeof token !== "string" || token.length === 0) {
         throw new Error(contract === "safe" ? "request id is required" : "turn token is required");
+      }
+      if (!this.channels.has(token)) {
+        const corrected = closestActiveToken(token, this.channels);
+        if (corrected) {
+          console.error(`[chatgpt-web] wizard: turn token miscopied (distance=${corrected.distance}), using the active turn's token`);
+          token = corrected.token;
+        }
       }
       const channel = this.channels.get(token);
       let activeChannel = channel && !channel.completionCommitted ? channel : undefined;
