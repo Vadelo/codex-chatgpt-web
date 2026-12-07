@@ -64,18 +64,20 @@ export function bundleIdFor(files) {
  * ativos estão longe (tokens aleatórios ficam a ~40 letras uns dos outros). Mesmo conserto no código-fonte: ramo
  * wizard, src/adapters/chatgpt-web/turn-broker.ts (closestActiveToken).
  */
-export const AJUDANTE = `
+export const AJUDANTE = String.raw`
 function __wizDist(a,b,cap){let p=Array.from({length:b.length+1},(_,j)=>j);for(let i=1;i<=a.length;i++){const r=[i];let m=i;for(let j=1;j<=b.length;j++){const v=Math.min(p[j]+1,r[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));r.push(v);if(v<m)m=v}if(m>cap)return m;p=r}return p[b.length]}
-function __wizTokenFix(t,channels){try{if(typeof t!=="string"||channels.has(t))return t;let best,bestD=1e9,second=1e9;for(const[c,ch]of channels){if(ch&&ch.completionCommitted)continue;if(Math.abs(c.length-t.length)>3)continue;const d=__wizDist(t,c,12);if(d<bestD){second=Math.min(second,bestD);bestD=d;best=c}else second=Math.min(second,d)}if(best&&bestD>0&&bestD<=3&&second>=12){console.error("[chatgpt-web] wizard: turn token miscopied (distance="+bestD+"), using the active turn's token");return best}}catch{}return t}
+function __wizTokenFix(t,channels){try{if(typeof t!=="string"||channels.has(t))return t;let n=t.replace(/\\/g,"").replace(/[\s\u200b-\u200d\u2060\ufeff\`"'*]/g,"");if(n&&!n.startsWith("turn_")&&/^[A-Za-z0-9_-]{20,40}$/.test(n))n="turn_"+n;if(channels.has(n)){console.error("[chatgpt-web] wizard: turn token cleaned (chars="+t.length+"->"+n.length+")");return n}let best,bestD=1e9,second=1e9;for(const[c,ch]of channels){if(ch&&ch.completionCommitted)continue;if(Math.abs(c.length-n.length)>3)continue;const d=__wizDist(n,c,12);if(d<bestD){second=Math.min(second,bestD);bestD=d;best=c}else second=Math.min(second,d)}if(best&&bestD>0&&bestD<=3&&second>=12){console.error("[chatgpt-web] wizard: turn token miscopied (distance="+bestD+"), using the active turn's token");return best}console.error("[chatgpt-web] wizard: turn token unmatched (chars="+t.length+", prefix="+t.startsWith("turn_")+", backslash="+t.includes("\\")+", nearest="+(best?bestD:"none")+", active="+channels.size+")")}catch{}return t}
 `;
 
 export const CONSERTOS = [
   {
-    nome: "token copiado errado: o MCP aceita 29 a 35 letras",
+    // o formato rígido (turn_ + 32) barrava o token antes do broker, sem rastro no log (teste p3, 2026-12-07): agora
+    // todo token chega ao broker, que limpa (barra, espaço, aspas), acha o turno parecido e registra o que não achou
+    nome: "token copiado errado: o MCP não barra o token pelo formato",
     aplicar: (s) => {
-      const de = 'regex(/^turn_[A-Za-z0-9_-]{32}$/,"Copy turn_token exactly';
-      if (s.split(de).length !== 2) return null;
-      return s.replace(de, 'regex(/^turn_[A-Za-z0-9_-]{29,35}$/,"Copy turn_token exactly');
+      const re = /\.regex\(\/\^turn_\[A-Za-z0-9_-\]\{32\}\$\/,"Copy turn_token exactly[^"]*"\)/g;
+      if ([...s.matchAll(re)].length !== 1) return null;
+      return s.replace(re, ".min(1).max(300)");
     },
   },
   {
@@ -96,6 +98,12 @@ export const CONSERTOS = [
     },
   },
 ];
+
+/** Muda quando os consertos mudam: o motor já consertado com consertos antigos é refeito a partir do original guardado. */
+export const VERSAO_CONSERTOS = createHash("sha256")
+  .update(AJUDANTE + CONSERTOS.map((c) => c.nome + c.aplicar.toString()).join("|"))
+  .digest("hex")
+  .slice(0, 12);
 
 /** Aplica todos os consertos no texto do cli.js; erro com o nome do que não achou o seu trecho. */
 export function consertar(cli) {
@@ -188,7 +196,8 @@ function reiniciarLauncher() {
 function situacao() {
   const man = lerJson(join(MOTOR, "manifest.json"), null);
   const est = lerJson(ESTADO, {});
-  return { man, est, consertado: !!man && man.bundleId === est.consertadoBundleId };
+  const nosso = !!man && man.bundleId === est.consertadoBundleId;
+  return { man, est, nosso, consertado: nosso && est.versaoConsertos === VERSAO_CONSERTOS };
 }
 
 async function principal() {
@@ -197,14 +206,14 @@ async function principal() {
     log(`launcher não encontrado em ${APP}`);
     return;
   }
-  const { man, est, consertado } = situacao();
+  const { man, est, nosso, consertado } = situacao();
   if (arg === "--status") {
-    console.log(JSON.stringify({ versao: man.appVersion, bundleId: man.bundleId, consertado, estado: est }, null, 2));
+    console.log(JSON.stringify({ versao: man.appVersion, bundleId: man.bundleId, consertado, versaoConsertos: VERSAO_CONSERTOS, estado: est }, null, 2));
     return;
   }
   if (arg === "--testar") {
     const tmp = join(CASA, "teste-motor");
-    const novo = prepararMotor(consertado ? join(CASA, "originais", est.original) : MOTOR, tmp);
+    const novo = prepararMotor(nosso ? join(CASA, "originais", est.original) : MOTOR, tmp);
     log(`teste: ${novo.appVersion} consertado (${novo.bundleId.slice(0, 12)}), motor responde: ${conferirMotor(tmp)}`);
     return;
   }
@@ -217,10 +226,13 @@ async function principal() {
     }
     return;
   }
-  // motor original: guarda uma cópia, conserta e troca
-  const original = `${man.appVersion}-${man.bundleId.slice(0, 12)}`;
+  // motor original (ou o nosso com consertos de antes): guarda o original, conserta e troca
+  const original = nosso ? est.original : `${man.appVersion}-${man.bundleId.slice(0, 12)}`;
   const guarda = join(CASA, "originais", original);
-  if (!existsSync(guarda)) cpSync(MOTOR, guarda, { recursive: true, verbatimSymlinks: true });
+  if (!existsSync(guarda)) {
+    if (nosso) throw new Error(`o original ${original} guardado sumiu: reinstale o Codex Web GPT`);
+    cpSync(MOTOR, guarda, { recursive: true, verbatimSymlinks: true });
+  }
   const novoDir = `${MOTOR}.wizard-novo`;
   let novo;
   try {
@@ -244,9 +256,13 @@ async function principal() {
   rmSync(velho, { recursive: true, force: true });
   writeFileSync(
     ESTADO,
-    JSON.stringify({ original, consertadoBundleId: novo.bundleId, versao: novo.appVersion, portadoEm: new Date().toISOString(), reiniciarPendente: true }, null, 2),
+    JSON.stringify(
+      { original, consertadoBundleId: novo.bundleId, versao: novo.appVersion, versaoConsertos: VERSAO_CONSERTOS, portadoEm: new Date().toISOString(), reiniciarPendente: true },
+      null,
+      2,
+    ),
   );
-  log(`portei ${man.appVersion} (${man.bundleId.slice(0, 12)} -> ${novo.bundleId.slice(0, 12)}); reinicio o launcher quando nenhuma conversa do Codex estiver rodando`);
+  log(`portei ${man.appVersion} (consertos ${VERSAO_CONSERTOS}, ${original} -> ${novo.bundleId.slice(0, 12)}); reinicio o launcher quando nenhuma conversa do Codex estiver rodando`);
   if (!codexOcupado()) {
     reiniciarLauncher();
     writeFileSync(ESTADO, JSON.stringify({ ...lerJson(ESTADO, {}), reiniciarPendente: false, reiniciadoEm: new Date().toISOString() }, null, 2));

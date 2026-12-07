@@ -42,3 +42,14 @@ describe("WizardStudio: turn_token copiado errado", () => {
     expect(closestActiveToken(t.slice(0, 20) + t.slice(21), new Map([[t, {}], [quase, {}]]))).toBeUndefined();
   });
 });
+
+describe("WizardStudio: token com o que a cópia do chat acrescenta", () => {
+  test("barra do markdown, espaços, crase e turn_ esquecido", () => {
+    const t = novo();
+    const canais = new Map([[t, {}]]);
+    expect(closestActiveToken(t.replace("turn_", String.raw`turn\_`), canais)?.token).toBe(t);
+    expect(closestActiveToken(` ${t}\n`, canais)?.token).toBe(t);
+    expect(closestActiveToken(`\`${t}\``, canais)?.token).toBe(t);
+    expect(closestActiveToken(t.slice(5), canais)?.token).toBe(t);
+  });
+});

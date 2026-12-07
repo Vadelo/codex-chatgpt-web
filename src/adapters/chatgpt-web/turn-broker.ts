@@ -244,10 +244,19 @@ export function editDistance(a: string, b: string, cap = Number.POSITIVE_INFINIT
   return prev[b.length]!;
 }
 
+/** The token without what a chat copy adds: markdown backslashes, spaces, quotes; the turn_ prefix when it was dropped. */
+export function cleanToken(token: string): string {
+  let n = token.replace(/\\/g, "").replace(/[\s​-‍⁠﻿`"'*]/g, "");
+  if (n && !n.startsWith("turn_") && /^[A-Za-z0-9_-]{20,40}$/.test(n)) n = `turn_${n}`;
+  return n;
+}
+
 export function closestActiveToken(
-  token: string,
+  raw: string,
   channels: ReadonlyMap<string, { completionCommitted?: boolean }>,
 ): { token: string; distance: number } | undefined {
+  const token = cleanToken(raw);
+  if (token !== raw && channels.has(token)) return { token, distance: 0 };
   let best: { token: string; distance: number } | undefined;
   let second = Number.POSITIVE_INFINITY;
   for (const [candidate, channel] of channels) {

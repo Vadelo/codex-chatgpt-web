@@ -31,6 +31,7 @@ test("os consertos encaixam no cli.js publicado (a cópia original guardada), um
     : join(process.env.LOCALAPPDATA, "Programs", "Codex Web GPT", "resources", "runtime", "app", "cli.js");
   const s = consertar(readFileSync(app, "utf8"));
   assert.equal(s.split("__wizTokenFix(").length - 1, 2);
-  assert.match(s, /\{29,35\}\$\/,"Copy turn_token exactly/);
+  assert.doesNotMatch(s, /turn_\[A-Za-z0-9_-\]\{32\}\$\/,"Copy turn_token exactly/);
+  assert.match(s, /\.min\(1\)\.max\(300\)/);
   assert.throws(() => consertar(s), /não encaixou/);
 });
