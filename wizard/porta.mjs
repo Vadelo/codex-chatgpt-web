@@ -24,7 +24,21 @@ import { fileURLToPath } from "node:url";
 const CASA = join(homedir(), ".codex-chatgpt-web-wizard");
 const ESTADO = join(CASA, "estado.json");
 const LOG = join(CASA, "porta.log");
-const APP = join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "Programs", "Codex Web GPT");
+/** Onde o instalador oficial pôs o launcher (registro do Windows); senão, a pasta padrão. */
+function pastaDoLauncher() {
+  if (process.env.CODEX_WEB_GPT_DIR) return process.env.CODEX_WEB_GPT_DIR;
+  const padrao = join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "Programs", "Codex Web GPT");
+  if (process.platform !== "win32" || existsSync(padrao)) return padrao;
+  try {
+    const out = execFileSync("reg", ["query", "HKCU\\Software\\d1a6026a-6210-588e-9a2b-da3936f94e02", "/v", "InstallLocation"], { encoding: "utf8" });
+    const m = out.match(/InstallLocation\s+REG_\w+\s+(.+)/);
+    if (m) return m[1].trim();
+  } catch {
+    /* não instalado */
+  }
+  return padrao;
+}
+const APP = pastaDoLauncher();
 const EXE = join(APP, "Codex Web GPT.exe");
 const MOTOR = join(APP, "resources", "runtime");
 
@@ -119,7 +133,8 @@ export const CONSERTOS = [
 
 /** Muda quando os consertos mudam: o motor já consertado com consertos antigos é refeito a partir do original guardado. */
 export const VERSAO_CONSERTOS = createHash("sha256")
-  .update(AJUDANTE + CONSERTOS.map((c) => c.nome + c.aplicar.toString()).join("|"))
+  // o texto do próprio arquivo: Node e Bun escrevem as funções de jeitos diferentes (toString daria versões diferentes)
+  .update(readFileSync(fileURLToPath(import.meta.url), "utf8").replace(/\r\n/g, "\n"))
   .digest("hex")
   .slice(0, 12);
 
