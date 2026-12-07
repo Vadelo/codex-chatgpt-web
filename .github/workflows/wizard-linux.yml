@@ -15,6 +15,7 @@ jobs:
       - name: Instalar (launcher oficial + consertos)
         env:
           WIZARD_RAW: file://${{ github.workspace }}/wizard
+          CODEX_WEB_GPT_VERSION: "6.2.2"
         run: sh wizard/instalar.sh
       - name: Conferir a cópia consertada e o atalho
         run: |
