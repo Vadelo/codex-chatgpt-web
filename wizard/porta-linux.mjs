@@ -75,7 +75,19 @@ function idDoAppImage(f) {
 
 function extrairPadrao(appimage, dir) {
   mkdirSync(dir, { recursive: true });
-  execFileSync(appimage, ["--appimage-extract"], { cwd: dir, stdio: "ignore", timeout: 600_000 });
+  const env = { ...process.env };
+  for (const k of ["APPIMAGE", "APPDIR", "ARGV0", "OWD", "APPIMAGE_EXTRACT_AND_RUN"]) delete env[k];
+  try {
+    execFileSync(appimage, ["--appimage-extract"], { cwd: dir, env, stdio: ["ignore", "ignore", "pipe"], timeout: 600_000, maxBuffer: 64 * 1024 * 1024 });
+  } catch (e) {
+    // 2º jeito: pelo sh, como o install-launcher.sh oficial faz
+    try {
+      execFileSync("sh", ["-c", 'cd "$1" && "$2" --appimage-extract >/dev/null', "sh", dir, appimage], { env, stdio: ["ignore", "ignore", "pipe"], timeout: 600_000 });
+    } catch (e2) {
+      const err = (x) => `${x?.status ?? ""} ${x?.signal ?? ""} ${String(x?.stderr ?? "").slice(-300)}`.trim();
+      throw new Error(`não consegui abrir o AppImage (${err(e)} | sh: ${err(e2)})`);
+    }
+  }
 }
 
 /** Processos do launcher rodando (o Electron do AppImage oficial ou da nossa cópia) e o ambiente gráfico de um deles. */
