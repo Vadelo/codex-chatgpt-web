@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { AJUDANTE, consertar } from "./porta.mjs";
+import { AJUDANTE, consertar, guardaInteira } from "./porta.mjs";
 
 const fix = new Function(`${AJUDANTE}; return __wizTokenFix;`)();
 const novo = () => `turn_${randomBytes(24).toString("base64url")}`;
@@ -72,4 +72,20 @@ test("meia-noite: qualquer outra mudança continua recusada", () => {
   assert.equal(delta(pedido(SO_DATA(), SO_DATA()), GUARDADO), undefined);
   // cwd guardado é de outra pasta
   assert.equal(delta(pedido(CHEIO, SO_DATA()), { ...GUARDADO, cwd: String.raw`C:\outra` }), undefined);
+});
+
+test("cópia guardada pela metade (atualização em andamento) não conta como inteira", () => {
+  const base = mkdtempSync(join(tmpdir(), "porta-guarda-"));
+  const fazer = (nome, arquivos, bundleId) => {
+    const d = join(base, nome);
+    mkdirSync(join(d, "runtime"), { recursive: true });
+    writeFileSync(join(d, "manifest.json"), JSON.stringify({ bundleId }));
+    for (const a of arquivos) writeFileSync(join(d, "runtime", a), "x");
+    return d;
+  };
+  const motor = fazer("motor", ["bun.exe", "cli.js", "a.js"], "b1");
+  assert.equal(guardaInteira(fazer("inteira", ["bun.exe", "cli.js", "a.js"], "b1"), motor, "b1"), true);
+  assert.equal(guardaInteira(fazer("metade", ["cli.js"], "b1"), motor, "b1"), false);
+  assert.equal(guardaInteira(fazer("outra", ["bun.exe", "cli.js", "a.js"], "b0"), motor, "b1"), false);
+  assert.equal(guardaInteira(join(base, "nao-existe"), motor, "b1"), false);
 });

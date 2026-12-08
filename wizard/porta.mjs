@@ -16,7 +16,7 @@
  */
 import { createHash } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -226,6 +226,22 @@ function reiniciarLauncher() {
   spawn(EXE, [], { detached: true, stdio: "ignore" }).unref();
 }
 
+const contarArquivos = (d) => readdirSync(d, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).length;
+
+/**
+ * A cópia guardada do motor original está inteira: mesmo bundleId e o mesmo número de arquivos do instalado.
+ * 2026-12-08: o vigia copiou o motor no meio da atualização 6.2.0 → 6.2.2 (1764 de 4908 arquivos, sem bun.exe) e,
+ * com a cópia pela metade guardada, nunca mais portava a 6.2.2 (e só avisava da 1ª vez).
+ */
+export function guardaInteira(guarda, motor, bundleId) {
+  const m = lerJson(join(guarda, "manifest.json"), null);
+  try {
+    return !!m && m.bundleId === bundleId && contarArquivos(guarda) === contarArquivos(motor);
+  } catch {
+    return false;
+  }
+}
+
 function situacao() {
   const man = lerJson(join(MOTOR, "manifest.json"), null);
   const est = lerJson(ESTADO, {});
@@ -266,9 +282,22 @@ async function principal() {
   // motor original (ou o nosso com consertos de antes): guarda o original, conserta e troca
   const original = nosso ? est.original : `${man.appVersion}-${man.bundleId.slice(0, 12)}`;
   const guarda = join(CASA, "originais", original);
+  if (!nosso && existsSync(guarda) && !guardaInteira(guarda, MOTOR, man.bundleId)) {
+    log(`a cópia guardada de ${original} estava pela metade: copio de novo`);
+    rmSync(guarda, { recursive: true, force: true });
+  }
   if (!existsSync(guarda)) {
     if (nosso) throw new Error(`o original ${original} guardado sumiu: reinstale o Codex Web GPT`);
-    cpSync(MOTOR, guarda, { recursive: true, verbatimSymlinks: true });
+    const copiando = `${guarda}.copiando`;
+    rmSync(copiando, { recursive: true, force: true });
+    cpSync(MOTOR, copiando, { recursive: true, verbatimSymlinks: true });
+    // o launcher pode estar se atualizando (arquivos ainda chegando): não guarda nem marca falha, tenta na próxima volta
+    if (!guardaInteira(copiando, MOTOR, man.bundleId)) {
+      rmSync(copiando, { recursive: true, force: true });
+      log(`o motor ${man.appVersion} mudou durante a cópia (atualização em andamento?): tento de novo na próxima volta`);
+      return;
+    }
+    renameSync(copiando, guarda);
   }
   const novoDir = `${MOTOR}.wizard-novo`;
   let novo;
