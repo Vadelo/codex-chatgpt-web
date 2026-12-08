@@ -33,6 +33,20 @@ if (-not $App) {
   Write-Host "Codex Web GPT já instalado em $App"
 }
 
+# 1b) versão mínima: desde a 6.2.2 a imagem anexada chega ao ChatGPT (o Agent manda os quadros das cenas assim)
+$Minima = [version]"6.2.2"
+$Tem = $null
+try { $Tem = [version]((Get-Item (Join-Path $App "Codex Web GPT.exe")).VersionInfo.ProductVersion) } catch {}
+if (-not $Tem -or $Tem -lt $Minima) {
+  if (Get-Process -Name "Codex Web GPT" -ErrorAction SilentlyContinue) {
+    throw "O Codex Web GPT está na versão $Tem e precisa da $Minima ou mais nova. Feche o Codex Web GPT (ícone perto do relógio > Sair) e rode este comando de novo."
+  }
+  Write-Host "Atualizando o Codex Web GPT ($Tem -> mais nova)..."
+  Invoke-RestMethod "https://github.com/miuuyy/codex-chatgpt-web/releases/latest/download/install-launcher.ps1" | Invoke-Expression
+  $App = Get-PastaLauncher
+  if (-not $App) { throw "A atualização do Codex Web GPT falhou. Atualize pelo botão do próprio app e rode este comando de novo." }
+}
+
 # 2) os consertos: porta.mjs, o bun que roda o script e o vigia que confere a cada 30 min
 New-Item -ItemType Directory -Force -Path $Casa | Out-Null
 Invoke-WebRequest "$Raw/porta.mjs" -OutFile (Join-Path $Casa "porta.mjs") -UseBasicParsing -TimeoutSec 120

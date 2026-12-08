@@ -16,8 +16,22 @@ if [ ! -x "$WRAPPER" ]; then
 fi
 [ -x "$WRAPPER" ] || { echo "O Codex Web GPT não ficou instalado em $WRAPPER" >&2; exit 1; }
 
-APPIMAGE="$(sed -n "s/^export CODEX_WEB_GPT_APPIMAGE='\(.*\)'$/\1/p" "$WRAPPER" | head -n 1)"
+appimage() { sed -n "s/^export CODEX_WEB_GPT_APPIMAGE='\(.*\)'$/\1/p" "$WRAPPER" | head -n 1; }
+APPIMAGE="$(appimage)"
 [ -f "$APPIMAGE" ] || { echo "Não achei o AppImage do Codex Web GPT (atalho $WRAPPER)" >&2; exit 1; }
+
+# 1b) versão mínima: desde a 6.2.2 a imagem anexada chega ao ChatGPT (o Agent manda os quadros das cenas assim)
+MINIMA="6.2.2"
+TEM="$(basename "$(dirname "$APPIMAGE")")"
+if [ "$(printf '%s\n%s\n' "$MINIMA" "$TEM" | sort -V | head -n 1)" != "$MINIMA" ]; then
+  echo "Atualizando o Codex Web GPT ($TEM -> mais nova)..."
+  if ! curl -fsSL https://github.com/miuuyy/codex-chatgpt-web/releases/latest/download/install-launcher.sh | sh; then
+    echo "O Codex Web GPT está na versão $TEM e precisa da $MINIMA ou mais nova. Feche o Codex Web GPT e rode este comando de novo." >&2
+    exit 1
+  fi
+  APPIMAGE="$(appimage)"
+  [ -f "$APPIMAGE" ] || { echo "Não achei o AppImage do Codex Web GPT depois de atualizar" >&2; exit 1; }
+fi
 
 # 2) os consertos e o bun que roda o script (tirado do próprio AppImage)
 mkdir -p "$CASA"
